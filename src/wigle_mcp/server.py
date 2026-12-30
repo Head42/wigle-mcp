@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import httpx
 from fastmcp import FastMCP
@@ -97,7 +97,7 @@ mcp = FastMCP(
 def _enrich(summary: dict[str, Any], kind: DeviceKind) -> dict[str, Any]:
     """Add offline IEEE vendor info to WiFi/Bluetooth summaries (cell IDs are not MACs)."""
     if kind != "cell":
-        vendor = vendor_summary(summary.get("netid"))
+        vendor = vendor_summary(summary.get("netid"), transport="bluetooth" if kind == "bluetooth" else "wifi")
         if vendor is not None:
             summary["vendor"] = vendor
     return summary
@@ -347,14 +347,24 @@ async def oui_lookup(
             max_length=MAX_OUI_LOOKUPS,
         ),
     ],
+    transport: Annotated[
+        Literal["auto", "wifi", "bluetooth"],
+        Field(
+            description=(
+                "How to interpret address bits: 'wifi' (IEEE 802), 'bluetooth' (BLE public/random "
+                "sub-types), or 'auto' (IEEE 802 plus a BLE interpretation when no vendor matches)"
+            )
+        ),
+    ] = "auto",
 ) -> dict[str, Any]:
     """Identify the manufacturer of MAC addresses from the offline IEEE registries.
 
     Runs locally and does NOT consume WiGLE query quota. Flags randomized
-    (locally administered) and multicast addresses.
+    (locally administered), multicast and Bluetooth LE random addresses
+    (random static = trackable, resolvable/non-resolvable private = rotating).
     """
     db = get_database()
-    results = [lookup(mac, db) for mac in macs]
+    results = [lookup(mac, db, transport) for mac in macs]
     return {
         "database": db.source,
         "prefixCount": len(db),

@@ -52,6 +52,36 @@ def test_lookup_flags_randomized_mac():
     assert info["vendor"] is None
 
 
+def test_auto_multicast_suggests_ble_random_static():
+    info = lookup("f9:a5:c9:6b:3c:21", SMALL_DB)
+    assert info["addressType"] == "multicast"
+    assert info["bleInterpretation"]["type"] == "random_static"
+    assert "Bluetooth LE" in info["note"]
+
+
+def test_bluetooth_random_subtypes():
+    cases = {
+        "F9:A5:C9:6B:3C:21": "random_static",
+        "5A:00:00:00:00:01": "resolvable_private",
+        "1A:00:00:00:00:01": "non_resolvable_private",
+        "9A:00:00:00:00:01": "reserved",
+    }
+    for mac, expected in cases.items():
+        info = lookup(mac, SMALL_DB, "bluetooth")
+        assert info["addressType"] == "ble_random", mac
+        assert info["bleRandom"]["type"] == expected, mac
+
+
+def test_bluetooth_public_address_keeps_vendor():
+    info = lookup("F4:F5:D8:11:22:33", SMALL_DB, "bluetooth")
+    assert info["addressType"] == "public"
+    assert info["vendor"] == "Google, Inc."
+
+
+def test_wifi_transport_has_no_ble_interpretation():
+    assert "bleInterpretation" not in lookup("F9:A5:C9:6B:3C:21", SMALL_DB, "wifi")
+
+
 def test_lookup_unknown_and_invalid():
     assert lookup("00:00:01:00:00:00", SMALL_DB)["vendor"] is None
     assert lookup("not-a-mac", SMALL_DB)["valid"] is False
@@ -68,6 +98,11 @@ def test_vendor_summary_shapes():
     assert vendor_summary(None) is None
     assert vendor_summary("DA:A1:19:00:00:01") == {"name": None, "addressType": "random_or_local"}
     assert vendor_summary("F4:F5:D8:00:00:00")["registry"] == "MA-L"
+    assert vendor_summary("F9:A5:C9:6B:3C:21", transport="bluetooth") == {
+        "name": None,
+        "addressType": "ble_random",
+        "bleRandomType": "random_static",
+    }
 
 
 @respx.mock
