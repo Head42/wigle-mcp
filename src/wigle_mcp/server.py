@@ -42,6 +42,12 @@ SEARCH_AFTER_FIELD = (
     "same query without repeating filters."
 )
 
+ENRICH_ADDRESS_FIELD = (
+    "Add the nearest French address (IGN Géoplateforme / Base Adresse Nationale reverse geocoding) "
+    "to each result's trilat/trilong: label, BAN ids, INSEE code and distance in meters. "
+    "Does not consume WiGLE quota; results outside France get no address."
+)
+
 READ_ONLY = {
     "readOnlyHint": True,
     "destructiveHint": False,
@@ -108,19 +114,25 @@ def _enrich(summary: dict[str, Any], kind: DeviceKind) -> dict[str, Any]:
 async def _search(
     kind: DeviceKind,
     client_method: str,
+    *,
+    enrich_address: bool = False,
     **params: Any,
 ) -> dict[str, Any]:
     async def _do() -> dict[str, Any]:
         client = WigleClient()
         data = await getattr(client, client_method)(**params)
         results = data.get("results", [])
-        return {
+        summaries = [_enrich(summarize_result(r, kind=kind), kind) for r in results]
+        out = {
             "success": data.get("success"),
             "totalResults": data.get("totalResults"),
             "resultCount": len(results),
             "searchAfter": data.get("search_after"),
-            "results": [_enrich(summarize_result(r, kind=kind), kind) for r in results],
+            "results": summaries,
         }
+        if enrich_address:
+            out["addressEnrichment"] = await geocode.enrich_addresses(summaries)
+        return out
 
     return await _invoke(_do())
 
@@ -131,6 +143,7 @@ async def _detail(
     netid: str,
     *,
     include_locations: bool,
+    enrich_address: bool = False,
 ) -> dict[str, Any]:
     async def _do() -> dict[str, Any]:
         client = WigleClient()
@@ -138,13 +151,13 @@ async def _detail(
         results = data.get("results", [])
         if not results:
             return {"success": data.get("success"), "found": False, "results": []}
-        return {
-            "success": data.get("success"),
-            "found": True,
-            "results": [
-                _enrich(summarize_result(r, kind=kind, include_locations=include_locations), kind) for r in results
-            ],
-        }
+        summaries = [
+            _enrich(summarize_result(r, kind=kind, include_locations=include_locations), kind) for r in results
+        ]
+        out = {"success": data.get("success"), "found": True, "results": summaries}
+        if enrich_address:
+            out["addressEnrichment"] = await geocode.enrich_addresses(summaries)
+        return out
 
     return await _invoke(_do())
 
@@ -165,6 +178,7 @@ async def network_search(
     encryption: Annotated[str | None, Field(description="Encryption filter, e.g. 'wpa', 'wpa2', 'wep', 'none'")] = None,
     results_per_page: Annotated[int, Field(description="Max results to return (1-100)", ge=1, le=100)] = 25,
     search_after: Annotated[str | None, Field(description=SEARCH_AFTER_FIELD)] = None,
+    enrich_address: Annotated[bool, Field(description=ENRICH_ADDRESS_FIELD)] = False,
 ) -> dict[str, Any]:
     """Search WiGLE's database of observed WiFi networks by SSID, BSSID, location, or encryption.
 
@@ -187,6 +201,7 @@ async def network_search(
     return await _search(
         "wifi",
         "network_search",
+        enrich_address=enrich_address,
         ssid=ssid,
         ssidlike=ssid_like,
         netid=bssid,
@@ -210,9 +225,12 @@ async def network_detail(
     include_locations: Annotated[
         bool, Field(description="Include capped sighting location history in the response")
     ] = False,
+    enrich_address: Annotated[bool, Field(description=ENRICH_ADDRESS_FIELD)] = False,
 ) -> dict[str, Any]:
     """Look up a single WiFi network by BSSID, including SSID history and encryption."""
-    return await _detail("wifi", "network_detail", bssid, include_locations=include_locations)
+    return await _detail(
+        "wifi", "network_detail", bssid, include_locations=include_locations, enrich_address=enrich_address
+    )
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -240,6 +258,7 @@ async def bluetooth_search(
     long_max: Annotated[float | None, Field(description="Maximum longitude of bounding box")] = None,
     results_per_page: Annotated[int, Field(description="Max results to return (1-100)", ge=1, le=100)] = 25,
     search_after: Annotated[str | None, Field(description=SEARCH_AFTER_FIELD)] = None,
+    enrich_address: Annotated[bool, Field(description=ENRICH_ADDRESS_FIELD)] = False,
 ) -> dict[str, Any]:
     """Search WiGLE's database of observed Bluetooth/BLE devices by name, MAC, or location.
 
@@ -257,6 +276,7 @@ async def bluetooth_search(
     return await _search(
         "bluetooth",
         "bluetooth_search",
+        enrich_address=enrich_address,
         name=name,
         namelike=name_like,
         netid=bssid,
@@ -275,9 +295,12 @@ async def bluetooth_detail(
     include_locations: Annotated[
         bool, Field(description="Include capped sighting location history in the response")
     ] = False,
+    enrich_address: Annotated[bool, Field(description=ENRICH_ADDRESS_FIELD)] = False,
 ) -> dict[str, Any]:
     """Look up a single Bluetooth/BLE device by MAC address, including name history."""
-    return await _detail("bluetooth", "bluetooth_detail", bssid, include_locations=include_locations)
+    return await _detail(
+        "bluetooth", "bluetooth_detail", bssid, include_locations=include_locations, enrich_address=enrich_address
+    )
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -296,6 +319,7 @@ async def cell_search(
     long_max: Annotated[float | None, Field(description="Maximum longitude of bounding box")] = None,
     results_per_page: Annotated[int, Field(description="Max results to return (1-100)", ge=1, le=100)] = 25,
     search_after: Annotated[str | None, Field(description=SEARCH_AFTER_FIELD)] = None,
+    enrich_address: Annotated[bool, Field(description=ENRICH_ADDRESS_FIELD)] = False,
 ) -> dict[str, Any]:
     """Search WiGLE's database of observed cell towers by ID, operator, network type, or location.
 
@@ -313,6 +337,7 @@ async def cell_search(
     return await _search(
         "cell",
         "cell_search",
+        enrich_address=enrich_address,
         netid=netid,
         operator=operator,
         networkType=network_type,
@@ -331,9 +356,12 @@ async def cell_detail(
     include_locations: Annotated[
         bool, Field(description="Include capped sighting location history in the response")
     ] = False,
+    enrich_address: Annotated[bool, Field(description=ENRICH_ADDRESS_FIELD)] = False,
 ) -> dict[str, Any]:
     """Look up a single cell tower by ID, including operator/network type."""
-    return await _detail("cell", "cell_detail", netid, include_locations=include_locations)
+    return await _detail(
+        "cell", "cell_detail", netid, include_locations=include_locations, enrich_address=enrich_address
+    )
 
 
 MAX_OUI_LOOKUPS = 500

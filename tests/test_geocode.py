@@ -84,3 +84,63 @@ async def test_geocode_to_bbox_not_found_and_error():
         assert empty.data["found"] is False
         with pytest.raises(ToolError, match="503"):
             await client.call_tool("geocode_to_bbox", {"address": "nulle part"})
+
+
+GEOPF_REVERSE = "https://data.geopf.fr/geocodage/reverse"
+
+
+def _reverse_response(request):
+    lat = float(request.url.params["lat"])
+    if lat > 50:  # pretend this point is outside France
+        return httpx.Response(200, json={"features": []})
+    if lat < 0:
+        return httpx.Response(503, text="down")
+    props = {"label": "4 Rue André Bonin 69004 Lyon", "citycode": "69384", "banId": "74ac", "distance": 36}
+    return httpx.Response(200, json={"features": [{"geometry": {"coordinates": [4.81, 45.77]}, "properties": props}]})
+
+
+@respx.mock
+async def test_enrich_addresses_dedupes_and_flags():
+    route = respx.get(GEOPF_REVERSE).mock(side_effect=_reverse_response)
+    summaries = [
+        {"netid": "a", "trilat": 45.775651, "trilong": 4.813831},
+        {"netid": "b", "trilat": 45.775652, "trilong": 4.813832},  # same ~1 m cell as "a"
+        {"netid": "c", "trilat": 51.5, "trilong": -0.12},
+        {"netid": "d", "trilat": -10.0, "trilong": 4.0},
+        {"netid": "e"},
+        {"netid": "f", "trilat": 46.7, "trilong": 4.5, "sightingAnalysis": {"pattern": "trajectory"}},
+    ]
+    report = await geocode.enrich_addresses(summaries)
+    assert route.call_count == 4
+    assert report["uniquePoints"] == 4 and report["errors"] == 1 and report["enriched"] == 3
+    assert summaries[0]["address"]["distanceM"] == 36
+    assert summaries[1]["address"]["banId"] == "74ac"
+    assert "address" not in summaries[2]
+    assert "addressError" in summaries[3]
+    assert "address" not in summaries[4]
+    assert "trajectory" in summaries[5]["address"]["caution"]
+    assert route.calls[0].request.url.params["index"] == "address"
+
+
+@respx.mock
+async def test_network_search_enrich_address_option():
+    _startup()
+    respx.get(f"{wigle_client.WIGLE_BASE}/network/search").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "success": True,
+                "totalResults": 1,
+                "results": [
+                    {"netid": "F4:F5:D8:00:00:01", "ssid": "CNR-INVITE", "trilat": 45.77565, "trilong": 4.81383}
+                ],
+            },
+        )
+    )
+    rev = respx.get(GEOPF_REVERSE).mock(side_effect=_reverse_response)
+    async with Client(mcp) as client:
+        plain = await client.call_tool("network_search", {"ssid": "CNR-INVITE"})
+        assert "address" not in plain.data["results"][0] and rev.call_count == 0
+        enriched = await client.call_tool("network_search", {"ssid": "CNR-INVITE", "enrich_address": True})
+    assert enriched.data["results"][0]["address"]["citycode"] == "69384"
+    assert enriched.data["addressEnrichment"]["enriched"] == 1

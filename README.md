@@ -35,6 +35,14 @@ WiFi and Bluetooth search/detail results also include a `vendor` field
   The match keeps BAN join keys (`id`, `banId`, `citycode`, `postcode`) and
   warns when the result is only a street or commune centroid, or has a low
   score. Override the endpoint with `WIGLE_MCP_GEOCODE_URL`.
+- **`enrich_address=true`** (all `*_search` and `*_detail` tools) — adds the
+  nearest BAN address to each result's `trilat`/`trilong` via Géoplateforme
+  reverse geocoding: `label`, `housenumber`, `street`, `postcode`, `citycode`,
+  `id`, `banId`, `distanceM`. Identical points are geocoded once (max 8
+  concurrent requests). A `caution` is added when the position is a
+  trajectory/multi-site centroid or the address is more than 100 m away.
+  The response gets an `addressEnrichment` report (`uniquePoints`,
+  `enriched`, `errors`). No WiGLE quota; points outside France get no address.
 
 ### Sighting analysis
 
