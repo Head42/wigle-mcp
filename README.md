@@ -26,6 +26,16 @@ stay within context limits and WiGLE query quota.
 WiFi and Bluetooth search/detail results also include a `vendor` field
 (`name`, `registry`, `country`) resolved offline from the same database.
 
+### French addresses (Base Adresse Nationale)
+
+- **geocode_to_bbox** — geocode a French address with the IGN Géoplateforme
+  (`https://data.geopf.fr/geocodage`, successor of the deprecated
+  `api-adresse.data.gouv.fr`) and return a square bounding box (default
+  half-side 150 m) ready for `*_search`. No API key and no WiGLE quota.
+  The match keeps BAN join keys (`id`, `banId`, `citycode`, `postcode`) and
+  warns when the result is only a street or commune centroid, or has a low
+  score. Override the endpoint with `WIGLE_MCP_GEOCODE_URL`.
+
 ### Sighting analysis
 
 `trilat`/`trilong` is WiGLE's weighted average of all sightings. For a device

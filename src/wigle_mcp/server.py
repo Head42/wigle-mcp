@@ -12,7 +12,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.lifespan import lifespan
 from pydantic import Field
 
-from wigle_mcp import __version__
+from wigle_mcp import __version__, geocode
 from wigle_mcp.client import WigleAuthError, WigleClient
 from wigle_mcp.oui import get_database, lookup, vendor_summary
 from wigle_mcp.transform import DeviceKind, summarize_result
@@ -33,6 +33,7 @@ avoids repeating filters or re-running the same query from scratch.
 - WiFi and Bluetooth results carry an offline IEEE `vendor` field. Use oui_lookup (no WiGLE quota) \
 to identify MAC addresses before spending queries. Randomized (locally administered) MACs cannot \
 be attributed to a manufacturer.
+- For French addresses, call geocode_to_bbox first (no WiGLE quota) and reuse its bbox in *_search.
 """
 
 SEARCH_AFTER_FIELD = (
@@ -372,6 +373,49 @@ async def oui_lookup(
         "resultCount": len(results),
         "results": results,
     }
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def geocode_to_bbox(
+    address: Annotated[str, Field(description="French address, e.g. '2 rue André Bonin 69004 Lyon'", min_length=3)],
+    radius_m: Annotated[
+        float, Field(description="Half-side of the square search box in meters (10-5000)", ge=10, le=5000)
+    ] = 150,
+    postcode: Annotated[str | None, Field(description="Optional postcode filter, e.g. '69004'")] = None,
+    citycode: Annotated[str | None, Field(description="Optional INSEE commune code filter, e.g. '69384'")] = None,
+    min_score: Annotated[float, Field(description="Warn below this geocoding score (0-1)", ge=0, le=1)] = 0.6,
+) -> dict[str, Any]:
+    """Geocode a French address with the IGN Géoplateforme (Base Adresse Nationale) and return a WiGLE bounding box.
+
+    Does NOT consume WiGLE quota. Pass the returned bbox (lat_min, lat_max, long_min,
+    long_max) to network_search / bluetooth_search / cell_search. The match keeps the
+    BAN identifiers (id, banId, citycode) as join keys for other datasets.
+    """
+    try:
+        candidates = await geocode.search(address, postcode=postcode, citycode=citycode)
+    except httpx.HTTPStatusError as exc:
+        raise ToolError(f"Géoplateforme geocoding error {exc.response.status_code}: {exc.response.text[:200]}") from exc
+    except httpx.HTTPError as exc:
+        raise ToolError(f"Géoplateforme geocoding request failed: {exc}") from exc
+
+    base = {"query": address, "source": geocode.SOURCE, "queriedAt": geocode.queried_at()}
+    if not candidates:
+        return {**base, "found": False}
+
+    match = candidates[0]
+    result: dict[str, Any] = {
+        **base,
+        "found": True,
+        "match": match,
+        "radiusM": radius_m,
+        "bbox": geocode.bbox_around(match["latitude"], match["longitude"], radius_m),
+    }
+    warning = geocode.precision_warning(match, min_score)
+    if warning:
+        result["warning"] = warning
+    if len(candidates) > 1:
+        result["alternatives"] = [{k: c[k] for k in ("label", "score", "type") if k in c} for c in candidates[1:]]
+    return result
 
 
 def _force_utf8_stdio() -> None:
