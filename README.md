@@ -19,6 +19,25 @@ stay within context limits and WiGLE query quota.
 - **cell_search** / **cell_detail** — same pattern for cell towers.
 - **user_stats** — WiGLE account stats (rank, discovered network counts).
 - **site_stats** — WiGLE-wide totals (networks, locations, users).
+- **oui_lookup** — identify the manufacturer of up to 500 MAC addresses from
+  the bundled offline IEEE registries (MA-L, MA-M, MA-S). Does not consume
+  WiGLE quota and flags randomized (locally administered) addresses.
+
+WiFi and Bluetooth search/detail results also include a `vendor` field
+(`name`, `registry`, `country`) resolved offline from the same database.
+
+### Updating the IEEE database
+
+`src/wigle_mcp/data/oui.tsv.gz` is generated from the IEEE Registration
+Authority CSVs:
+
+```bash
+uv run python scripts/update_oui.py            # download from standards-oui.ieee.org
+uv run python scripts/update_oui.py --dir DIR  # use oui.csv, mam.csv, oui36.csv saved in DIR
+```
+
+The IEEE site may reject automated clients behind a VPN or proxy; download the
+three files with a browser and use `--dir` in that case.
 
 ## Query etiquette
 

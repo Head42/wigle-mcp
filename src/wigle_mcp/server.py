@@ -13,6 +13,7 @@ from pydantic import Field
 
 from wigle_mcp import __version__
 from wigle_mcp.client import WigleAuthError, WigleClient
+from wigle_mcp.oui import get_database, lookup, vendor_summary
 from wigle_mcp.transform import DeviceKind, summarize_result
 from wigle_mcp.validation import require_search_filter, validate_bounding_box
 
@@ -28,6 +29,9 @@ response's searchAfter field. search_after alone is valid for pagination and \
 avoids repeating filters or re-running the same query from scratch.
 - Keep results_per_page low unless the user explicitly needs more.
 - *_detail omits sighting locations by default; pass include_locations=true only when needed.
+- WiFi and Bluetooth results carry an offline IEEE `vendor` field. Use oui_lookup (no WiGLE quota) \
+to identify MAC addresses before spending queries. Randomized (locally administered) MACs cannot \
+be attributed to a manufacturer.
 """
 
 SEARCH_AFTER_FIELD = (
@@ -90,6 +94,15 @@ mcp = FastMCP(
 )
 
 
+def _enrich(summary: dict[str, Any], kind: DeviceKind) -> dict[str, Any]:
+    """Add offline IEEE vendor info to WiFi/Bluetooth summaries (cell IDs are not MACs)."""
+    if kind != "cell":
+        vendor = vendor_summary(summary.get("netid"))
+        if vendor is not None:
+            summary["vendor"] = vendor
+    return summary
+
+
 async def _search(
     kind: DeviceKind,
     client_method: str,
@@ -104,7 +117,7 @@ async def _search(
             "totalResults": data.get("totalResults"),
             "resultCount": len(results),
             "searchAfter": data.get("search_after"),
-            "results": [summarize_result(r, kind=kind) for r in results],
+            "results": [_enrich(summarize_result(r, kind=kind), kind) for r in results],
         }
 
     return await _invoke(_do())
@@ -126,7 +139,9 @@ async def _detail(
         return {
             "success": data.get("success"),
             "found": True,
-            "results": [summarize_result(r, kind=kind, include_locations=include_locations) for r in results],
+            "results": [
+                _enrich(summarize_result(r, kind=kind, include_locations=include_locations), kind) for r in results
+            ],
         }
 
     return await _invoke(_do())
@@ -317,6 +332,35 @@ async def cell_detail(
 ) -> dict[str, Any]:
     """Look up a single cell tower by ID, including operator/network type."""
     return await _detail("cell", "cell_detail", netid, include_locations=include_locations)
+
+
+MAX_OUI_LOOKUPS = 500
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def oui_lookup(
+    macs: Annotated[
+        list[str],
+        Field(
+            description="MAC addresses / BSSIDs to identify (any separator: ':', '-', '.', or none)",
+            min_length=1,
+            max_length=MAX_OUI_LOOKUPS,
+        ),
+    ],
+) -> dict[str, Any]:
+    """Identify the manufacturer of MAC addresses from the offline IEEE registries.
+
+    Runs locally and does NOT consume WiGLE query quota. Flags randomized
+    (locally administered) and multicast addresses.
+    """
+    db = get_database()
+    results = [lookup(mac, db) for mac in macs]
+    return {
+        "database": db.source,
+        "prefixCount": len(db),
+        "resultCount": len(results),
+        "results": results,
+    }
 
 
 def main() -> None:
