@@ -26,6 +26,22 @@ stay within context limits and WiGLE query quota.
 WiFi and Bluetooth search/detail results also include a `vendor` field
 (`name`, `registry`, `country`) resolved offline from the same database.
 
+### Sighting analysis
+
+`trilat`/`trilong` is WiGLE's weighted average of all sightings. For a device
+seen along a journey it falls mid-route, where the device never stayed. When
+sighting data is available, results carry a `sightingAnalysis` block:
+
+- `pattern`: `single_sighting`, `stationary` (≤ 1 km), `local` (≤ 20 km),
+  `trajectory` (spread out, single day/upload) or `multi_site`.
+- `spreadKm`, `distinctDays`, `distinctUploads`, `positionQuality` (WiGLE QoS).
+- `warning` when the centroid should not be read as a place of presence.
+- With `include_locations=true`: bounding box, top ~1 km cells and a
+  `dominantArea` (≥ 50 % of sightings on ≥ 2 days), and the sample points are
+  the latest sighting plus one per top cell instead of the first five.
+
+`lastSeen` now uses the most recent timestamp and includes its `time`.
+
 ### Updating the IEEE database
 
 `src/wigle_mcp/data/oui.tsv.gz` is generated from the IEEE Registration

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Awaitable
 from typing import Annotated, Any, Literal
 
@@ -373,7 +374,16 @@ async def oui_lookup(
     }
 
 
+def _force_utf8_stdio() -> None:
+    """Windows consoles default to cp1252/cp850: force UTF-8 so names like 'Comté' or '€' survive."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
+
+
 def main() -> None:
+    _force_utf8_stdio()
     mcp.run()
 
 
